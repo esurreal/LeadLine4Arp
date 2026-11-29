@@ -27,7 +27,7 @@ namespace rev {
 #define REV_PARAMS(X) \
   /* Arp master */ \
   X(arpOn,   "Arp",  "Arp Master", 1, 0, 0, 1, 1, "Off|On") \
-  X(arpHold, "Hold", "Arp Master", 1, 0, 0, 0, 1, "Off|On") \
+  X(arpHold, "Hold", "Arp Master", 1, 0, 0, 0, 1, "Off|Latch|Toggle") \
   /* Four independent arpeggiator lanes (on, mode, rate, octaves, gate, swing, pattern, transpose, level) */ \
   LEAD_ARP_LANE(X, 1, "Arp 1", 1, 0, 5, 2, 0.55, 0.0, 0, 0,   1.0) \
   LEAD_ARP_LANE(X, 2, "Arp 2", 1, 6, 0, 1, 0.35, 0.0, 0, -12, 0.6) \
@@ -45,16 +45,20 @@ namespace rev {
   X(o2Fine, "Fine",        "Oscillator 2", 0, -50, 50, 7, 1, "") \
   X(o2Mod,  "Osc Mod",     "Oscillator 2", 1, 0, 0, 0, 1, "Off|Sync|FM") \
   X(o2Fm,   "FM Amount",   "Oscillator 2", 0, 0, 1, 0.3, 1, "") \
+  /* Oscillator stack: detuned copies of the oscillator pair, spread across the stereo field */ \
+  X(stackN,      "Layers",  "Osc Stack", 2, 1, 7, 3, 1, "") \
+  X(stackDetune, "Detune",  "Osc Stack", 0, 0, 1, 0.3, 1, "") \
+  X(stackSpread, "Stereo",  "Osc Stack", 0, 0, 1, 0.6, 1, "") \
   /* Mixer */ \
   X(o1Level,  "Osc 1", "Mixer", 0, 0, 1, 0.8, 1, "") \
   X(o2Level,  "Osc 2", "Mixer", 0, 0, 1, 0.6, 1, "") \
-  X(subLevel, "Sub",   "Mixer", 0, 0, 1, 0, 1, "") \
-  X(slop,     "Slop",  "Mixer", 0, 0, 1, 0.15, 1, "") \
+  X(subLevel, "Sub",   "Mixer", 0, 0, 1, 0.25, 1, "") \
+  X(slop,     "Slop",  "Mixer", 0, 0, 1, 0.25, 1, "") \
   /* Filter */ \
   X(fMode,    "Type",      "Filter", 1, 0, 0, 0, 1, "LP 24|LP 12|Band|High|Notch") \
   X(cutoff,   "Cutoff",    "Filter", 0, 20, 20000, 1800, 0.3, "") \
   X(res,      "Resonance", "Filter", 0, 0, 1, 0.25, 1, "") \
-  X(drive,    "Drive",     "Filter", 0, 0, 1, 0, 1, "") \
+  X(drive,    "Drive",     "Filter", 0, 0, 1, 0.15, 1, "") \
   X(keyTrack, "Key Track", "Filter", 0, 0, 1, 0.5, 1, "") \
   /* Mod envelope */ \
   X(mA, "Attack",  "Mod Envelope", 0, 0.001, 10, 0.003, 0.3, "") \
@@ -90,7 +94,7 @@ namespace rev {
   X(wheelCut,  "Wheel Filter", "Voice", 0, 0, 1, 0.4, 1, "") \
   X(volume,    "Volume",       "Voice", 0, 0, 1, 0.7, 1, "") \
   /* Effects */ \
-  X(chMix,   "Mix",   "Chorus", 0, 0, 1, 0, 1, "") \
+  X(chMix,   "Mix",   "Chorus", 0, 0, 1, 0.3, 1, "") \
   X(chRate,  "Rate",  "Chorus", 0, 0.1, 5, 0.6, 0.5, "") \
   X(chDepth, "Depth", "Chorus", 0, 0, 1, 0.5, 1, "") \
   X(dlMix,  "Mix",      "Delay", 0, 0, 1, 0.2, 1, "") \

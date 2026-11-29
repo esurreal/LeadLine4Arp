@@ -12,6 +12,7 @@ namespace rev {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kMaxVoices = 16;
 constexpr int kBlock = 16;
+constexpr int kMaxStack = 7;
 
 inline float fastTanh(float x) {
   if (x > 3.f) return 1.f;
@@ -192,7 +193,7 @@ struct Voice {
   int note = 60; float vel = 0.f; uint64_t age = 0;
   float noteCur = 60.f, noteTgt = 60.f, detune = 0.f, pan = 0.5f, pitchOff = 0.f, driftP = 0.f, driftC = 0.f;
   int lane = -1;   // -1 = played directly, 0..3 = owned by an arp lane
-  Osc o1, o2, sub; Ladder lad; Svf svf;
+  Osc o1[kMaxStack], o2[kMaxStack], sub; Ladder lad[2]; Svf svf[2];
   Env amp, menv;
 };
 
@@ -219,6 +220,7 @@ public:
   void setBpm(double b) { bpm = (float)std::max(20.0, std::min(400.0, b)); }
   // Call once per audio block. When the host is playing, the arp/LFO/delay lock to its beat position.
   void setTransport(bool playing, double ppqAtBlockStart) { if (playing) songPos = ppqAtBlockStart; }
+  int arpHeldCount() const { return arpHeld.n; }   // for tests/diagnostics
   void setModWheel(float v) { modWheel = v; }
   void setPitchBend(float v) { bend = v; }
 
@@ -227,8 +229,9 @@ public:
     const int before = phys.n;
     phys.add(note, vel);
     if (p(arpOn) > 0.5f) {
-      if (p(arpHold) > 0.5f && before == 0) arpHeld.clear();
-      arpHeld.add(note, vel);
+      const int hold = (int)p(arpHold);   // 0 off, 1 latch (new chord replaces old), 2 toggle (notes add up; press again to remove)
+      if (hold == 2) { if (arpHeld.contains(note)) arpHeld.remove(note); else arpHeld.add(note, vel); }
+      else { if (hold == 1 && before == 0) arpHeld.clear(); arpHeld.add(note, vel); }
     } else voiceNoteOn(note, vel);
   }
   void noteOff(int note) {
@@ -263,9 +266,13 @@ private:
       v.noteCur = (p(glide) > 0.001f && lastNote >= 0) ? (float)lastNote : (float)note;
       v.pitchOff = rng.next() * p(slop) * 0.08f;
       if (!wasActive) {
-        v.o1.phase = randPhase ? rng.next() * 0.5f + 0.5f : 0.f;
-        v.o2.phase = randPhase ? rng.next() * 0.5f + 0.5f : 0.f;
-        v.sub.phase = 0.f; v.lad.reset(); v.svf.reset();
+        const bool rp = randPhase || (int)p(stackN) > 1;
+        for (int j = 0; j < kMaxStack; ++j) {
+          v.o1[j].phase = rp ? rng.next() * 0.5f + 0.5f : 0.f;
+          v.o2[j].phase = rp ? rng.next() * 0.5f + 0.5f : 0.f;
+        }
+        v.sub.phase = 0.f;
+        for (int ch = 0; ch < 2; ++ch) { v.lad[ch].reset(); v.svf[ch].reset(); }
       }
       v.amp.gateOn(); v.menv.gateOn();
     }
@@ -520,29 +527,49 @@ private:
     const float ampLfo = 1.f - p(lfoAmp) * 0.5f * (1.f + lfo);
     const float panL = std::cos(v.pan * kPi * 0.5f), panR = std::sin(v.pan * kPi * 0.5f);
 
-    for (int i = 0; i < c; ++i) {
-      bool wrapped = false, dummy = false;
-      float a, b;
-      if (w2 == 4) {                                    // noise as osc 2
-        a = v.o1.tick(w1, f1, sr, pw1, wrapped); b = rng.next();
-      } else if (modMode == 2) {                        // FM: osc 2 modulates osc 1
-        b = v.o2.tick(w2, f2, sr, pw2, dummy);
-        a = v.o1.tick(w1, f1, sr, pw1, wrapped, fmAmt * b);
-      } else {
-        a = v.o1.tick(w1, f1, sr, pw1, wrapped);
-        if (modMode == 1 && wrapped) v.o2.phase = 0.f;  // hard sync
-        b = v.o2.tick(w2, f2, sr, pw2, dummy);
-      }
-      float s = a * l1 + b * l2;
-      if (lsub > 0.001f) s += v.sub.tick(1, f1 * 0.5f, sr, 0.5f, dummy) * lsub;
-      if (ftype == 0) s = v.lad.process(s * 0.5f, G, kLad, preLad);
-      else s = fastTanh(v.svf.process(fastTanh(s * 0.5f * drv), g, kSvf, ftype - 1));
-      v.menv.tick();
-      const float e = v.amp.tick();
-      s *= e * velGain * ampLfo * 0.5f;
-      mixL[i] += s * panL; mixR[i] += s * panR;
+    // Oscillator stack: N detuned copies of the oscillator pair, panned across the stereo field.
+    const int ns = std::max(1, std::min(kMaxStack, (int)p(stackN)));
+    float ratio[kMaxStack], wl[kMaxStack], wr[kMaxStack];
+    const float norm = 1.f / std::sqrt((float)ns), spread = p(stackSpread), sdet = p(stackDetune) * 30.f;
+    for (int j = 0; j < ns; ++j) {
+      const float u = ns > 1 ? ((float)j / (float)(ns - 1) - 0.5f) * 2.f : 0.f;
+      ratio[j] = std::exp2(u * sdet / 1200.f);
+      const float th = (0.5f + u * spread * 0.5f) * kPi * 0.5f;
+      wl[j] = 1.41421356f * std::cos(th) * norm; wr[j] = 1.41421356f * std::sin(th) * norm;
     }
-    if (v.amp.st == Env::Idle && !v.gate) { v.active = false; v.lad.reset(); v.svf.reset(); }
+    const bool stereo = spread > 0.001f && ns > 1;
+    auto filt = [&](int ch, float x) -> float {
+      if (ftype == 0) return v.lad[ch].process(x * 0.5f, G, kLad, preLad);
+      return fastTanh(v.svf[ch].process(fastTanh(x * 0.5f * drv), g, kSvf, ftype - 1));
+    };
+
+    for (int i = 0; i < c; ++i) {
+      bool dummy = false;
+      float sL = 0.f, sR = 0.f;
+      for (int j = 0; j < ns; ++j) {
+        bool wrapped = false; float a, b;
+        const float fa = std::min(nyq, f1 * ratio[j]), fb = std::min(nyq, f2 * ratio[j]);
+        if (w2 == 4) {                                       // noise as osc 2
+          a = v.o1[j].tick(w1, fa, sr, pw1, wrapped); b = rng.next();
+        } else if (modMode == 2) {                           // FM: osc 2 modulates osc 1
+          b = v.o2[j].tick(w2, fb, sr, pw2, dummy);
+          a = v.o1[j].tick(w1, fa, sr, pw1, wrapped, fmAmt * b);
+        } else {
+          a = v.o1[j].tick(w1, fa, sr, pw1, wrapped);
+          if (modMode == 1 && wrapped) v.o2[j].phase = 0.f;  // hard sync
+          b = v.o2[j].tick(w2, fb, sr, pw2, dummy);
+        }
+        const float x = a * l1 + b * l2;
+        sL += x * wl[j]; sR += x * wr[j];
+      }
+      if (lsub > 0.001f) { const float sb = v.sub.tick(1, f1 * 0.5f, sr, 0.5f, dummy) * lsub; sL += sb; sR += sb; }
+      sL = filt(0, sL);
+      sR = stereo ? filt(1, sR) : sL;
+      v.menv.tick();
+      const float gn = v.amp.tick() * velGain * ampLfo * 0.5f;
+      mixL[i] += sL * gn * panL; mixR[i] += sR * gn * panR;
+    }
+    if (v.amp.st == Env::Idle && !v.gate) { v.active = false; for (int ch = 0; ch < 2; ++ch) { v.lad[ch].reset(); v.svf[ch].reset(); } }
   }
 
   // ---------- state
